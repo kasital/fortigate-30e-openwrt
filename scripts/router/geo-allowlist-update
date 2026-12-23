@@ -1,0 +1,21 @@
+#!/bin/sh
+# Refresh a country's IPv4 prefixes for the WireGuard geo-allowlist (fw4 ipset).
+# Install to /usr/bin/geo-allowlist-update on the router. Keeps the old list if
+# the download looks wrong, so a bad fetch never locks you out.
+#
+# Usage: geo-allowlist-update [CC] [--no-reload]      CC = ISO country code (default: il)
+CC="${1:-il}"; [ "$CC" = "--no-reload" ] && CC=il
+URL="https://www.ipdeny.com/ipblocks/data/aggregated/${CC}-aggregated.zone"
+DST="/etc/geo/${CC}.v4"; TMP="/tmp/${CC}.v4.new"; MIN=50
+
+mkdir -p /etc/geo
+if wget -q -T 30 -O "$TMP" "$URL" && grep -Eq '^[0-9.]+/[0-9]+$' "$TMP"; then
+  n=$(grep -Ec '^[0-9.]+/[0-9]+$' "$TMP")
+  if [ "$n" -ge "$MIN" ]; then
+    grep -E '^[0-9.]+/[0-9]+$' "$TMP" > "$DST"; rm -f "$TMP"
+    logger -t geo-allowlist "$CC updated: $n prefixes"
+    case " $* " in *" --no-reload "*) ;; *) /etc/init.d/firewall reload >/dev/null 2>&1 ;; esac
+    exit 0
+  fi
+fi
+rm -f "$TMP"; logger -t geo-allowlist "$CC update FAILED, keeping old list"; exit 1

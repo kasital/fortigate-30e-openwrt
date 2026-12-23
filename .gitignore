@@ -1,0 +1,21 @@
+# Firmware images and the TFTP root
+*.bin
+tftp/
+sha256sums
+
+# Flash dumps and config backups contain secrets (MACs, old FortiOS config,
+# PPPoE credentials, WireGuard private keys)
+backup/
+*.tar.gz
+SHA256SUMS
+mtd-layout.txt
+
+# WireGuard material
+*.conf
+!examples/*.example
+*.key
+*.psk
+*-qr.png
+
+*.apk
+__pycache__/

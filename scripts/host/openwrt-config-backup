@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Pull an OpenWrt config backup (sysupgrade -b) over SSH and keep the newest N copies.
+# Meant for a nightly systemd user timer or cron on a Linux box on the LAN.
+# Requires key-based SSH to the router.
+#
+# Usage: openwrt-config-backup [--dry-run] [-h HOST] [-d DEST_DIR] [-k KEEP]
+#   defaults: HOST=192.168.1.1  DEST=~/openwrt-backups  KEEP=14
+# Restore on the router: sysupgrade -r /tmp/<file>.tar.gz && reboot
+set -euo pipefail
+
+HOST="192.168.1.1"
+DEST="$HOME/openwrt-backups"
+KEEP=14
+DRY=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    -h) HOST="$2"; shift ;;
+    -d) DEST="$2"; shift ;;
+    -k) KEEP="$2"; shift ;;
+    --help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) echo "Unknown arg: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "root@$HOST")
+OUT="$DEST/openwrt-config-$(date +%F_%H%M).tar.gz"
+REMOTE_TMP="/tmp/cfg-backup-$$.tar.gz"
+
+if [[ $DRY -eq 1 ]]; then
+  echo "Would pull config from $HOST to $OUT and keep newest $KEEP"
+  "${SSH[@]}" true && echo "SSH OK"
+  exit 0
+fi
+
+# Backups contain PPPoE passwords and WireGuard private keys
+umask 077
+mkdir -p "$DEST"
+"${SSH[@]}" "sysupgrade -b $REMOTE_TMP >/dev/null 2>&1 && cat $REMOTE_TMP; rm -f $REMOTE_TMP" > "$OUT.part"
+
+# Validate before keeping: non-trivial gzip tar that contains the network config
+if [[ $(stat -c%s "$OUT.part") -lt 1024 ]] || ! tar -tzf "$OUT.part" | grep -q '^etc/config/network$'; then
+  rm -f "$OUT.part"
+  echo "Backup invalid or empty - previous backups untouched" >&2
+  exit 1
+fi
+mv "$OUT.part" "$OUT"
+echo "Saved $OUT ($(stat -c%s "$OUT") bytes)"
+
+mapfile -t old < <(ls -1t "$DEST"/openwrt-config-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)))
+for f in "${old[@]}"; do rm -f -- "$f" && echo "Pruned $f"; done
